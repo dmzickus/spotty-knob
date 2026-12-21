@@ -1,0 +1,151 @@
+# Spotty Knob v0.2: Home Assistant rotary knob (ESPHome, plain Wi-Fi)
+# Ported from Dylan Light Knob v3 (ESP32 DevKit + KY-040 + DHT11, same pins).
+#
+# Entities in HA:
+#   event.<knob>_button   press / double_press / long_press
+#   sensor.<knob>_rotation  detents since last report (+cw / -ccw), coalesced every
+#                           150 ms and clamped to +/-10, then back to 0 (like v3's step topic)
+#   sensor.<knob>_temperature / _humidity   (optional, delete the dht: block if not fitted)
+# The companion blueprint maps these to a light.
+
+substitutions:
+  name: spotty-knob
+  friendly_name: Spotty Knob
+  board: esp32dev
+  enc_clk: GPIO14
+  enc_dt: GPIO27
+  enc_sw: GPIO26
+  dht_pin: GPIO4
+  led_pin: GPIO2
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  name_add_mac_suffix: true          # each unit gets a unique name
+  project:
+    name: spottyconnection.knob
+    version: "0.2.0"
+
+esp32:
+  board: ${board}
+  framework:
+    type: esp-idf
+
+logger:
+api:
+ota:
+  - platform: esphome
+
+# No Wi-Fi credentials baked in: the buyer sets Wi-Fi over BLE/USB (Improv) or the fallback AP
+wifi:
+  ap: {}
+captive_portal:
+improv_serial:
+esp32_improv:
+  authorizer: none
+
+# Lets buyers "Adopt" it in their ESPHome dashboard (needs the repo to be public)
+dashboard_import:
+  package_import_url: github://dmzickus/spotty-knob/firmware/spotty-knob.yaml@main
+  import_full_config: true
+
+globals:
+  - id: pending_steps
+    type: int
+    initial_value: "0"
+
+# Onboard blue LED stays off (the red power LED is hard-wired on the DevKit)
+switch:
+  - platform: gpio
+    pin: ${led_pin}
+    id: onboard_led
+    internal: true
+    restore_mode: ALWAYS_OFF
+
+sensor:
+  - platform: rotary_encoder
+    id: encoder
+    internal: true
+    resolution: 1
+    pin_a:
+      number: ${enc_clk}
+      mode: INPUT_PULLUP
+    pin_b:
+      number: ${enc_dt}
+      mode: INPUT_PULLUP
+    on_clockwise:
+      - lambda: id(pending_steps) += 1;
+    on_anticlockwise:
+      - lambda: id(pending_steps) -= 1;
+
+  - platform: template
+    id: rotation
+    name: "Rotation"
+    icon: mdi:rotate-right
+    accuracy_decimals: 0
+    update_interval: never
+
+  - platform: dht
+    model: DHT11
+    pin: ${dht_pin}
+    update_interval: 30s
+    temperature:
+      name: "Temperature"
+    humidity:
+      name: "Humidity"
+
+interval:
+  - interval: 150ms
+    then:
+      - if:
+          condition:
+            lambda: return id(pending_steps) != 0;
+          then:
+            - lambda: |-
+                int s = id(pending_steps);
+                id(pending_steps) = 0;
+                if (s > 10) s = 10;
+                if (s < -10) s = -10;
+                id(rotation).publish_state(s);
+            - delay: 50ms
+            - lambda: id(rotation).publish_state(0);
+
+event:
+  - platform: template
+    id: button_event
+    name: "Button"
+    event_types: [press, double_press, long_press]
+
+binary_sensor:
+  - platform: gpio
+    id: knob_btn
+    internal: true
+    pin:
+      number: ${enc_sw}
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on_off: 30ms
+    on_multi_click:
+      - timing:
+          - ON for at least 1s
+        then:
+          - event.trigger:
+              id: button_event
+              event_type: long_press
+      - timing:
+          - ON for at most 400ms
+          - OFF for at most 300ms
+          - ON for at most 400ms
+          - OFF for at least 200ms
+        then:
+          - event.trigger:
+              id: button_event
+              event_type: double_press
+      - timing:
+          - ON for at most 400ms
+          - OFF for at least 300ms
+        then:
+          - event.trigger:
+              id: button_event
+              event_type: press

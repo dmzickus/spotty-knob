@@ -1,0 +1,130 @@
+blueprint:
+  name: Spotty Knob - control a light
+  description: >-
+    Turn the Spotty Knob to dim or brighten a light, press to toggle it.
+    Double press and long press run whatever actions you pick.
+  domain: automation
+  source_url: https://github.com/dmzickus/spotty-knob/blob/main/blueprints/spotty-knob-light.yaml
+  input:
+    rotation_sensor:
+      name: Rotation sensor
+      description: The knob's "Rotation" sensor.
+      selector:
+        entity:
+          filter:
+            - integration: esphome
+              domain: sensor
+    button_event:
+      name: Button event
+      description: The knob's "Button" event entity.
+      selector:
+        entity:
+          filter:
+            - integration: esphome
+              domain: event
+    target_light:
+      name: Light
+      description: The light (or light group) the knob controls.
+      selector:
+        target:
+          entity:
+            - domain: light
+    step_pct:
+      name: Brightness per click
+      description: How much one detent changes the brightness.
+      default: 5
+      selector:
+        number:
+          min: 1
+          max: 25
+          unit_of_measurement: "%"
+    turn_on_when_turned:
+      name: Turning up switches the light on
+      description: If the light is off, turning clockwise turns it on at a low level.
+      default: true
+      selector:
+        boolean: {}
+    double_press_action:
+      name: Double press
+      description: Optional, e.g. set the light to 100%. Leave empty to do nothing.
+      default: []
+      selector:
+        action: {}
+    long_press_action:
+      name: Long press (hold 1 s)
+      description: Optional. Leave empty to do nothing.
+      default: []
+      selector:
+        action: {}
+
+mode: queued
+max: 10
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input rotation_sensor
+    id: rotate
+  - trigger: state
+    entity_id: !input button_event
+    id: button
+
+variables:
+  step_pct: !input step_pct
+  turn_on_when_turned: !input turn_on_when_turned
+  target_light: !input target_light
+  lights: >-
+    {{ target_light.entity_id if target_light.entity_id is list
+       else [target_light.entity_id] if target_light.entity_id is defined else [] }}
+  any_on: "{{ lights | select('is_state', 'on') | list | count > 0 }}"
+
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.from_state is not none
+         and trigger.from_state.state not in ['unavailable', 'unknown']
+         and trigger.to_state.state not in ['unavailable', 'unknown'] }}
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: rotate
+          - condition: template
+            value_template: "{{ trigger.to_state.state | int(0) != 0 }}"
+        sequence:
+          - variables:
+              steps: "{{ trigger.to_state.state | int(0) }}"
+          - choose:
+              - conditions: "{{ any_on }}"
+                sequence:
+                  - action: light.turn_on
+                    target: !input target_light
+                    data:
+                      brightness_step_pct: "{{ steps * step_pct }}"
+              - conditions: "{{ steps > 0 and turn_on_when_turned }}"
+                sequence:
+                  - action: light.turn_on
+                    target: !input target_light
+                    data:
+                      brightness_pct: "{{ [steps * step_pct, 100] | min }}"
+      - conditions:
+          - condition: trigger
+            id: button
+          - condition: template
+            value_template: "{{ trigger.to_state.attributes.event_type == 'press' }}"
+        sequence:
+          - action: light.toggle
+            target: !input target_light
+      - conditions:
+          - condition: trigger
+            id: button
+          - condition: template
+            value_template: "{{ trigger.to_state.attributes.event_type == 'double_press' }}"
+        sequence: !input double_press_action
+      - conditions:
+          - condition: trigger
+            id: button
+          - condition: template
+            value_template: "{{ trigger.to_state.attributes.event_type == 'long_press' }}"
+        sequence: !input long_press_action
