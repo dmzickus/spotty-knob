@@ -8,10 +8,15 @@ Runs [ESPHome](https://esphome.io/), stays 100% local, and has no cloud or app.
 
 ## New: light switch version (prototype)
 
+![3D render of the light switch version](docs/spotty-knob-render.jpg)
+
+*3D render. The prototype hasn't been built yet.*
+
 A smaller version that fits over a light switch. It uses a Seeed XIAO ESP32-C3 and one rotary encoder, with four wires, no circuit board and no sensors. It's powered by a USB-C cable.
 
-**Status:** the firmware compiles and the blueprint passes simulated tests, but nothing here has run on a real unit yet. The print files will be added in `case/` once the model is finished.
+**Status:** the firmware compiles and the blueprint passes simulated tests, but nothing here has run on a real unit yet. The print files haven't been printed either, so start with the fit test.
 
+- Print files: [`case/light-switch/`](case/light-switch/)
 - Firmware: [`firmware/spotty-knob-c3.yaml`](firmware/spotty-knob-c3.yaml)
 - Blueprint for lights, fans, speakers and blinds: [`blueprints/spotty-knob.yaml`](blueprints/spotty-knob.yaml)
 
