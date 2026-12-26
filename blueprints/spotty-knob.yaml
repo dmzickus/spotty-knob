@@ -1,0 +1,200 @@
+blueprint:
+  name: Spotty Knob - lights, fans, speakers and blinds
+  description: >-
+    Turn the Spotty Knob to adjust, press to switch on or off.
+    It can control up to three things. To use more than one, set the knob's
+    "Modes" number to 2 or 3 on its device page. A double press then moves to
+    the next one, and the knob goes back to the first after 30 seconds.
+  domain: automation
+  source_url: https://github.com/dmzickus/spotty-knob/blob/main/blueprints/spotty-knob.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    knob:
+      name: Knob
+      icon: mdi:knob
+      input:
+        rotation_sensor:
+          name: Rotation sensor
+          description: The knob's "Rotation" sensor.
+          selector:
+            entity:
+              filter:
+                - integration: esphome
+                  domain: sensor
+        button_event:
+          name: Button event
+          description: The knob's "Button" event entity.
+          selector:
+            entity:
+              filter:
+                - integration: esphome
+                  domain: event
+        mode_sensor:
+          name: Mode sensor
+          description: The knob's "Mode" sensor. Only needed to control more than one thing.
+          default: ""
+          selector:
+            entity:
+              filter:
+                - integration: esphome
+                  domain: sensor
+    controls:
+      name: What it controls
+      icon: mdi:lightbulb-group
+      input:
+        control_1:
+          name: First thing
+          description: A light, fan, speaker or blind. For several lights, pick a light group.
+          selector:
+            entity:
+              filter:
+                - domain: [light, fan, media_player, cover]
+        control_2:
+          name: Second thing (optional)
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: [light, fan, media_player, cover]
+        control_3:
+          name: Third thing (optional)
+          default: ""
+          selector:
+            entity:
+              filter:
+                - domain: [light, fan, media_player, cover]
+    settings:
+      name: Settings
+      icon: mdi:cog
+      collapsed: true
+      input:
+        step_pct:
+          name: Change per click
+          description: >-
+            How far one click moves the brightness, volume or blind. Fans always
+            move at least one speed per click.
+          default: 5
+          selector:
+            number:
+              min: 1
+              max: 25
+              unit_of_measurement: "%"
+        turn_on_when_turned:
+          name: Turning up switches a light or fan on
+          default: true
+          selector:
+            boolean: {}
+        double_press_action:
+          name: Extra double press action
+          description: Optional. Best left empty when the knob controls more than one thing.
+          default: []
+          selector:
+            action: {}
+        long_press_action:
+          name: Hold for 1 second
+          description: Optional, for example a scene.
+          default: []
+          selector:
+            action: {}
+
+mode: queued
+max: 10
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input rotation_sensor
+    not_to: ["unavailable", "unknown", "0"]
+    id: rotate
+  - trigger: state
+    entity_id: !input button_event
+    not_to: ["unavailable", "unknown"]
+    id: button
+
+# Coming back from "unavailable" is a reconnect, not somebody using the knob
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.from_state is not none and trigger.to_state is not none
+         and trigger.from_state.state != 'unavailable' }}
+
+variables:
+  step_pct: !input step_pct
+  turn_on_when_turned: !input turn_on_when_turned
+  mode_sensor: !input mode_sensor
+  control_1: !input control_1
+  control_2: !input control_2
+  control_3: !input control_3
+  # Empty slots fall back to the first thing, so a wrong "Modes" number still works
+  target_entity: >-
+    {% set m = states(mode_sensor) | int(1) if mode_sensor else 1 %}
+    {{ (control_2 if m == 2 else control_3 if m == 3 else '') or control_1 }}
+  kind: "{{ target_entity.split('.')[0] }}"
+  steps: "{{ trigger.to_state.state | int(0) if trigger.id == 'rotate' else 0 }}"
+  press: "{{ trigger.to_state.attributes.event_type if trigger.id == 'button' else '' }}"
+  may_turn_on: "{{ steps > 0 and turn_on_when_turned }}"
+
+actions:
+  - choose:
+      # Turning
+      - conditions: "{{ trigger.id == 'rotate' and kind == 'light' and is_state(target_entity, 'on') }}"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ target_entity }}"
+            data:
+              brightness_step_pct: "{{ steps * step_pct }}"
+      - conditions: "{{ trigger.id == 'rotate' and kind == 'light' and may_turn_on }}"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ target_entity }}"
+            data:
+              brightness_pct: "{{ [steps * step_pct, 100] | min }}"
+      - conditions: "{{ trigger.id == 'rotate' and kind == 'fan' and (is_state(target_entity, 'on') or may_turn_on) }}"
+        sequence:
+          - action: fan.set_percentage
+            target:
+              entity_id: "{{ target_entity }}"
+            data:
+              percentage: >-
+                {% set now_pct = state_attr(target_entity, 'percentage') | float(0)
+                   if is_state(target_entity, 'on') else 0 %}
+                {% set per_click = [state_attr(target_entity, 'percentage_step') | float(1), step_pct | float] | max %}
+                {{ [[(now_pct + steps * per_click) | int, 0] | max, 100] | min }}
+      - conditions: >-
+          {{ trigger.id == 'rotate' and kind == 'media_player'
+             and state_attr(target_entity, 'volume_level') is not none }}
+        sequence:
+          - action: media_player.volume_set
+            target:
+              entity_id: "{{ target_entity }}"
+            data:
+              volume_level: >-
+                {{ [[state_attr(target_entity, 'volume_level') + steps * step_pct / 100, 0] | max, 1] | min | round(2) }}
+      - conditions: >-
+          {{ trigger.id == 'rotate' and kind == 'cover'
+             and state_attr(target_entity, 'current_position') is not none }}
+        sequence:
+          - action: cover.set_cover_position
+            target:
+              entity_id: "{{ target_entity }}"
+            data:
+              position: >-
+                {{ [[(state_attr(target_entity, 'current_position') + steps * step_pct) | int, 0] | max, 100] | min }}
+      # Pressing
+      - conditions: "{{ press == 'press' and kind == 'media_player' }}"
+        sequence:
+          - action: media_player.media_play_pause
+            target:
+              entity_id: "{{ target_entity }}"
+      - conditions: "{{ press == 'press' }}"
+        sequence:
+          - action: homeassistant.toggle
+            target:
+              entity_id: "{{ target_entity }}"
+      - conditions: "{{ press == 'double_press' }}"
+        sequence: !input double_press_action
+      - conditions: "{{ press == 'long_press' }}"
+        sequence: !input long_press_action

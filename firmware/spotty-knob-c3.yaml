@@ -1,0 +1,183 @@
+# Spotty Knob v0.3 for the Seeed XIAO ESP32-C3 (no PCB, no sensors)
+#
+# Wiring: encoder A -> D1, encoder B -> D2, button -> D3,
+#         encoder C and the button's other pin -> GND
+#
+# Entities in Home Assistant:
+#   sensor.<knob>_rotation  clicks since the last report (+ clockwise, - counter-clockwise),
+#                           at most every 150 ms, then back to 0
+#   event.<knob>_button     press / double_press / long_press
+#   sensor.<knob>_mode      1, 2 or 3: what the knob is controlling right now
+#   number.<knob>_modes     how many things it controls. With 2 or 3, a double press moves
+#                           to the next one, and it returns to 1 after 30 s without use
+
+substitutions:
+  name: spotty-knob
+  friendly_name: Spotty Knob
+  enc_a: GPIO3      # D1
+  enc_b: GPIO4      # D2
+  enc_button: GPIO5 # D3
+  mode_timeout: 30s
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  name_add_mac_suffix: true          # each unit gets a unique name
+  project:
+    name: spottyconnection.knob
+    version: "0.3.0"
+
+esp32:
+  board: seeed_xiao_esp32c3
+  variant: esp32c3
+  framework:
+    type: esp-idf
+
+logger:
+api:
+  on_client_connected:
+    - lambda: id(mode_sensor).publish_state(id(mode));
+ota:
+  - platform: esphome
+
+# No Wi-Fi credentials baked in: the owner sets Wi-Fi over Bluetooth, USB or the fallback hotspot
+wifi:
+  ap: {}
+captive_portal:
+improv_serial:
+improv_ble:
+  authorizer: none
+
+# Lets owners "Adopt" it in their ESPHome dashboard
+dashboard_import:
+  package_import_url: github://dmzickus/spotty-knob/firmware/spotty-knob-c3.yaml@main
+  import_full_config: true
+
+globals:
+  - id: pending_steps
+    type: int
+    initial_value: "0"
+  - id: mode
+    type: int
+    initial_value: "1"
+
+script:
+  # Back to mode 1 when nobody has touched the knob for a while
+  - id: mode_reset
+    mode: restart
+    then:
+      - delay: ${mode_timeout}
+      - lambda: |-
+          if (id(mode) != 1) {
+            id(mode) = 1;
+            id(mode_sensor).publish_state(1);
+          }
+
+number:
+  - platform: template
+    id: modes
+    name: "Modes"
+    icon: mdi:format-list-numbered
+    entity_category: config
+    min_value: 1
+    max_value: 3
+    step: 1
+    mode: box
+    initial_value: 1
+    restore_value: true
+    optimistic: true
+
+sensor:
+  - platform: rotary_encoder
+    id: encoder
+    internal: true
+    resolution: 1
+    pin_a:
+      number: ${enc_a}
+      mode: INPUT_PULLUP
+    pin_b:
+      number: ${enc_b}
+      mode: INPUT_PULLUP
+    on_clockwise:
+      - lambda: id(pending_steps) += 1;
+    on_anticlockwise:
+      - lambda: id(pending_steps) -= 1;
+
+  - platform: template
+    id: rotation
+    name: "Rotation"
+    icon: mdi:rotate-right
+    accuracy_decimals: 0
+    update_interval: never
+
+  - platform: template
+    id: mode_sensor
+    name: "Mode"
+    icon: mdi:swap-horizontal
+    accuracy_decimals: 0
+    update_interval: never
+
+interval:
+  - interval: 150ms
+    then:
+      - if:
+          condition:
+            lambda: return id(pending_steps) != 0;
+          then:
+            - script.execute: mode_reset
+            - lambda: |-
+                int s = id(pending_steps);
+                id(pending_steps) = 0;
+                if (s > 10) s = 10;
+                if (s < -10) s = -10;
+                id(rotation).publish_state(s);
+            - delay: 50ms
+            - lambda: id(rotation).publish_state(0);
+
+event:
+  - platform: template
+    id: button_event
+    name: "Button"
+    event_types: [press, double_press, long_press]
+
+binary_sensor:
+  - platform: gpio
+    id: knob_btn
+    internal: true
+    pin:
+      number: ${enc_button}
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on_off: 30ms
+    on_press:
+      - script.execute: mode_reset
+    on_multi_click:
+      - timing:
+          - ON for at least 1s
+        then:
+          - event.trigger:
+              id: button_event
+              event_type: long_press
+      - timing:
+          - ON for at most 400ms
+          - OFF for at most 300ms
+          - ON for at most 400ms
+          - OFF for at least 200ms
+        then:
+          - lambda: |-
+              int count = (int) id(modes).state;
+              if (count > 1) {
+                id(mode) = id(mode) >= count ? 1 : id(mode) + 1;
+                id(mode_sensor).publish_state(id(mode));
+              }
+          - event.trigger:
+              id: button_event
+              event_type: double_press
+      - timing:
+          - ON for at most 400ms
+          - OFF for at least 300ms
+        then:
+          - event.trigger:
+              id: button_event
+              event_type: press

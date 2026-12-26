@@ -6,6 +6,28 @@ Runs [ESPHome](https://esphome.io/), stays 100% local, and has no cloud or app.
 
 ![Case preview](docs/preview.png)
 
+## New: light switch version (prototype)
+
+A smaller version that fits over a light switch. It uses a Seeed XIAO ESP32-C3 and one rotary encoder, with four wires, no circuit board and no sensors. It's powered by a USB-C cable.
+
+**Status:** the firmware compiles and the blueprint passes simulated tests, but nothing here has run on a real unit yet. The print files will be added in `case/` once the model is finished.
+
+- Firmware: [`firmware/spotty-knob-c3.yaml`](firmware/spotty-knob-c3.yaml)
+- Blueprint for lights, fans, speakers and blinds: [`blueprints/spotty-knob.yaml`](blueprints/spotty-knob.yaml)
+
+| Encoder pin | XIAO ESP32-C3 pin |
+|---|---|
+| A | D1 |
+| B | D2 |
+| Push button | D3 |
+| C, and the button's other pin | GND |
+
+It can control up to three things. Set **Modes** to 2 or 3 on the knob's device page, then double press to move to the next one. It returns to the first after 30 seconds.
+
+[![Import the blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fdmzickus%2Fspotty-knob%2Fblob%2Fmain%2Fblueprints%2Fspotty-knob.yaml)
+
+The rest of this page covers the original version.
+
 ## What you need
 
 - Home Assistant with smart lights already set up in it
